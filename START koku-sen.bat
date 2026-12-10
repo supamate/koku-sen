@@ -1,5 +1,5 @@
 @echo off
-rem Double-click this (keep it next to koku_sen.pyw). It installs what the macro
+rem Double-click this (keep it next to koku-sen.pyw). It installs what the macro
 rem needs the first time, checks it works, then starts it. A black window with
 rem text is normal - read it if something goes wrong.
 cd /d "%~dp0"
@@ -37,7 +37,7 @@ if errorlevel 1 (
 
 echo.
 echo Checking the macro...
-%PY% koku_sen.pyw --selftest
+%PY% koku-sen.pyw --selftest
 if errorlevel 1 (
     echo.
     echo  Self-test FAILED - send a screenshot of this window.
@@ -49,6 +49,6 @@ if /i "%~1"=="test" exit /b 0
 echo.
 echo Starting the macro. Nothing pops up: a dark-red icon shows up by the clock.
 echo To close it: Ctrl+Shift+F10, or right-click the dark-red icon -^> Exit.
-echo Problems get written to koku_sen_errors.log.
-if "%PY%"=="py -3" (start "" pyw -3 koku_sen.pyw) else (start "" pythonw koku_sen.pyw)
+echo Problems get written to koku-sen_errors.log.
+if "%PY%"=="py -3" (start "" pyw -3 koku-sen.pyw) else (start "" pythonw koku-sen.pyw)
 timeout /t 8
