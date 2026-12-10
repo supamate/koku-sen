@@ -1,8 +1,8 @@
 # koku-sen
 
-A small helper for Roblox. Use your moves like normal; it takes it from there.
+A small helper for Roblox.
 
-- Runs quietly in the background with a tray icon to close it
+- Runs with a tray icon to close it
 - Any screen size (1080p, 1440p, ...), fullscreen or windowed
 - Windows only
 
