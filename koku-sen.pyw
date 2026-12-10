@@ -5,15 +5,11 @@ Start: double-click this file (no window opens; a dark-red icon shows up by the 
 Use your move keys (1-4, see ARM_KEYS) like normal. It takes it from there.
 
 KEYS (only while Roblox is the active window):
-  F10          auto-click ON / OFF  (OFF = it still watches and LOGS, and you click
-               by hand - handy to compare your own clicks with what it saw)
+  F10          ON / OFF
   Ctrl+F10     reload (after editing the settings below)
   /            pause (chat) - Enter, Esc or a click resumes
   Ctrl+Shift+F10  exit (works anywhere) - or right-click the dark-red icon by the clock
   (F10 keys are kept from the game while this runs - Roblox's own F10 = graphics up)
-
-Files next to this one: koku-sen.log (every watched move: zoom, click, timings),
-koku-sen_errors.log (anything that went wrong).
 
   py koku-sen.pyw --selftest   checks capture / hook / detector on this PC (no windows)
 """
@@ -64,13 +60,8 @@ import traceback
 HERE = os.path.dirname(os.path.abspath(__file__))
 ERR_LOG = os.path.join(HERE, "koku-sen_errors.log")
 RUN_LOG = os.path.join(HERE, "koku-sen.log")
-PID_FILE = os.path.join(HERE, "koku-sen.pid")
+PID_FILE = os.path.join(os.environ.get("TEMP") or HERE, "koku-sen.pid")   # hidden, not next to the script
 
-if sys.stderr is None:                       # pythonw: send crashes to the log
-    try:
-        sys.stderr = open(ERR_LOG, "a", encoding="utf-8", buffering=1)
-    except OSError:
-        pass
 
 # numpy / dxcam live in the user packages folder
 _us = os.path.join(os.environ.get("APPDATA") or os.path.expanduser(r"~\AppData\Roaming"),
@@ -82,6 +73,7 @@ import numpy as np
 
 
 def log_error(msg):
+    return                                   # this version keeps no log files
     try:
         with open(ERR_LOG, "a", encoding="utf-8") as f:
             f.write(time.strftime("%Y-%m-%d %H:%M:%S") + "  " + msg.rstrip() + "\n")
@@ -824,7 +816,7 @@ def watcher_process(conn):
             log_error("[watcher] " + traceback.format_exc())
             if job:
                 try:
-                    finish(conn, job, "glitch (see koku-sen_errors.log)")
+                    finish(conn, job, "glitch")
                 except Exception:
                     break
                 job = None
@@ -966,6 +958,7 @@ def arm_vks():
 
 
 def log_run(text):
+    return                                   # this version keeps no log files
     try:
         if os.path.exists(RUN_LOG) and os.path.getsize(RUN_LOG) > 5_000_000:
             os.replace(RUN_LOG, RUN_LOG + ".old")
@@ -1394,7 +1387,7 @@ def main():
     def check_watcher():
         if not macro.watcher.alive:
             log_error("watcher didn't start within 10 s")
-            ui.tip("!! QTE watcher didn't start - no clicks. Details in koku-sen_errors.log", 10000)
+            ui.tip("!! QTE watcher didn't start - no clicks. Try Ctrl+F10", 10000)
         elif macro.watcher.kind != "fast":
             ui.tip("QTE note: fast screen capture isn't available - using the slower kind", 6000)
     ui.root.after(10000, check_watcher)
