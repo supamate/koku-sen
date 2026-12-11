@@ -30,9 +30,11 @@ CONFIRM_FRAMES = 2        # frames in a row that must agree it's zooming out
 ZOOM_HOLD_MAX_MS = 350    # a QTE zooms back out within this long after it stops zooming in
                           #   fast. A zoom that just stays (a move's own close-up, a move
                           #   that didn't Black Flash) is dropped and it keeps watching
-WATCH_MS       = 5000     # stop watching if no zoom-in started this long after the press
-ZOOMED_MAX_MS  = 8000     # ...or if it stays zoomed in longer than this
-CHAIN_MS       = 3000     # after a click, keep watching this long for ANOTHER QTE
+WATCH_MS       = 2200     # stop watching if no zoom-in started this long after the press (real ones: < 1.9 s)
+ZOOMED_MAX_MS  = 1500     # ...or if it stays zoomed in longer than this (real ones: < 1.3 s)
+STILL_MAX      = 0.30     # no click if the scene still matches its pre-zoom self this well (effects)
+YOU_CLICK_MS   = 400      # if YOU click later than this after the press, stop watching that move
+CHAIN_MS       = 2000     # after a click, keep watching this long for ANOTHER QTE (real ones: < 1.2 s)
                           #   (back-to-back QTEs in one move, e.g. Toji). 0 = one per press
 CHAIN_ZOOM_MIN = 2.1      # ...but such a follow-up QTE must zoom in at least this much
                           #   (moves' own camera after a QTE reaches ~x1.9; Toji's are x2.2+)
@@ -730,7 +732,8 @@ def watcher_process(conn):
                            "halves": HalfZoom(),
                            "frames": 0, "work": 0.0, "worst": 0.0, "grab": 0.0, "clicks": [],
                            "lbtn": key_down(0x01), "presses": [], "sent": None, "kind": kind,
-                           "fire_shown": None, "maxz": 0.0, "chain": 0, "chain_until": 0.0}
+                           "fire_shown": None, "maxz": 0.0, "chain": 0, "chain_until": 0.0,
+                           "start": press, "edges": []}
                     continue
             t_now = now_ms()
             jd = job["judge"]
@@ -772,9 +775,20 @@ def watcher_process(conn):
             lb = key_down(0x01)                                  # your own clicks (for the log)
             if lb and not job["lbtn"]:
                 job["clicks"].append(w0)
+                if w0 > job["start"] + YOU_CLICK_MS and jd.fire is None:
+                    # you're clicking (M1 combo): the move is over, so stop watching it -
+                    # this is where almost all the false clicks came from
+                    job["lbtn"] = lb
+                    if not chain_idle(job):
+                        finish(conn, job, "you clicked - stopped watching")
+                    job = None
+                    continue
             job["lbtn"] = lb
             g = np.ascontiguousarray(img[:, :, 1])               # green channel is enough
             z, rate, st, how = job["tracker"].add(shown, g)
+            job["edges"].append((shown, edges(g)))
+            while job["edges"][0][0] < shown - 2000:
+                job["edges"].pop(0)
             zt, zb, mt, mb = job["halves"].add(g)
             job["maxz"] = max(job["maxz"], z)
             fire = jd.feed(shown, z, rate, how, (zt, zb, mt, mb))
@@ -783,6 +797,11 @@ def watcher_process(conn):
             job["work"] += spent
             job["worst"] = max(job["worst"], spent)
             job["trace"].append((shown, z, how[:1], st, zt, zb))
+            if fire and scene_still(job["edges"], jd):
+                if not chain_idle(job):
+                    finish(conn, job, "ignored (the scene didn't zoom - effects grew over it)")
+                job = None
+                continue
             if fire:
                 job["fire_shown"] = shown
                 if job["auto"]:
@@ -855,6 +874,27 @@ def wait_for_click(conn, job, t):
             time.sleep(min(r - 1.5, 5) / 1000.0)
 
 
+def edges(g):
+    """Small edge picture of a frame (128 x 128, unit length) for the scene check."""
+    f = g.shape[0] // 128
+    a = g[:128 * f, :128 * f].reshape(128, f, 128, f).sum(axis=(1, 3), dtype=np.uint32).astype(np.float32)
+    gy, gx = np.gradient(a)
+    e = np.hypot(gx, gy)
+    e -= e.mean()
+    return e / (np.sqrt((e * e).sum()) + 1e-9)
+
+
+def scene_still(hist, jd):
+    """True if the picture at the zoom's peak still matches the one from before the zoom at
+    NORMAL size - so the scene never zoomed, something just grew over it (shockwave rings
+    and speed lines around your character). A real zoom scores ~0.0-0.2 here, rings 0.45+."""
+    if len(hist) < 2 or jd.min_t is None or jd.peak_t is None:
+        return False
+    top = min(hist, key=lambda p: abs(p[0] - jd.peak_t))
+    pres = [e for t, e in hist if jd.min_t - 200 <= t <= jd.min_t]     # just before it began (the
+    return any(float((e * top[1]).sum()) >= STILL_MAX for e in pres)    # hit flash can blur one)
+
+
 def chain_idle(job):
     """Already clicked, now only waiting in case another QTE follows (nothing to log)."""
     return job["chain"] > 0 and job["judge"].zoomed_at is None
@@ -864,6 +904,7 @@ def next_in_chain(job):
     """After a click: same move, same camera tracking, fresh QTE judge."""
     job["chain"] += 1
     job["chain_until"] = now_ms() + CHAIN_MS
+    job["start"] = now_ms() + 200                    # (not counting the macro's own click)
     job["judge"] = QteJudge(chained=True)
     job.update(trace=[], clicks=[], presses=[], sent=None, fire_shown=None,
                frames=0, work=0.0, worst=0.0, grab=0.0)
@@ -1431,13 +1472,15 @@ def synthetic_run(zmax, t_in, hold, t_out, fps=165, shake=0.0, seed=1, cap=4 * N
         return math.exp(lz * (1 - ease((t - out0) / t_out)))
 
     tr, jd = ZoomTracker(), QteJudge()
-    peak = 0.0
+    peak, hist = 0.0, []
     for i in range(int((out0 + t_out + 200) * fps / 1000)):
         t = i * 1000.0 / fps
-        z, rate, st, how = tr.add(t, frame(zf(t), rng.normal(0, shake), rng.normal(0, shake)))
+        g = frame(zf(t), rng.normal(0, shake), rng.normal(0, shake))
+        z, rate, st, how = tr.add(t, g)
         peak = max(peak, z)
+        hist.append((t, edges(g)))
         if jd.feed(t, z, rate, how):
-            return t - out0, math.exp(peak)
+            return (None if scene_still(hist, jd) else t - out0), math.exp(peak)
     return None, math.exp(peak)
 
 
